@@ -4,17 +4,11 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    types:
-      - closed
-    branches:
-      - main
 
 jobs:
   build-test-docker:
     name: Build, Test, and Docker Build
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event.pull_request.merged == true
 
     steps:
       - name: Checkout code
