@@ -55,8 +55,13 @@ func (c *TestsCheck) Run(ctx context.Context, path string) (checker.Result, erro
 	}
 
 	// Detect test runner and run tests
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 	runner := c.detectTestRunner(path, pkg)
+	if pm == "bun" && (c.Config == nil || c.Config.TestRunner == "" || c.Config.TestRunner == "auto") {
+		// A bun project may not have npx, so run its own test script rather than
+		// guessing the runner's command line.
+		runner = "npm-test"
+	}
 
 	var cmd *exec.Cmd
 	switch runner {
@@ -111,29 +116,11 @@ func (c *TestsCheck) createTestCommand(ctx context.Context, pm string) *exec.Cmd
 	case "pnpm":
 		return checkutil.Command(ctx, "pnpm", "test")
 	case "bun":
-		return checkutil.Command(ctx, "bun", "test")
+		// `bun test` is bun's own test runner, not the package.json script.
+		return checkutil.Command(ctx, "bun", "run", "test")
 	default:
 		return checkutil.Command(ctx, "npm", "test")
 	}
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *TestsCheck) detectPackageManager(path string) string {
-	if c.Config != nil && c.Config.PackageManager != "auto" && c.Config.PackageManager != "" {
-		return c.Config.PackageManager
-	}
-
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-
-	return "npm"
 }
 
 // detectTestRunner determines which test runner to use.

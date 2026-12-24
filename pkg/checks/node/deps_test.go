@@ -2,12 +2,15 @@ package nodecheck
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ipedrazas/a2/pkg/checker"
 	"github.com/ipedrazas/a2/pkg/config"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -53,19 +56,75 @@ func (suite *DepsTestSuite) TestDepsCheck_Run_NoPackageJSON() {
 	suite.Equal("Node Vulnerabilities", result.Name)
 }
 
-// TestDepsCheck_Run_BunSkipped tests that DepsCheck skips for Bun projects.
-func (suite *DepsTestSuite) TestDepsCheck_Run_BunSkipped() {
-	suite.createTempFile("package.json", `{"name": "test", "version": "1.0.0"}`)
-	suite.createTempFile("bun.lockb", "binary content")
+// fakeTool puts an executable called name first on PATH. It records its arguments
+// in the returned file, prints stdout and stderr, and exits with code.
+func fakeTool(t *testing.T, name, stdout, stderr string, code int) (argsFile string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as a fake tool")
+	}
+	dir := t.TempDir()
+	argsFile = filepath.Join(dir, "args")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> '%s'\ncat <<'EOF'\n%s\nEOF\ncat >&2 <<'EOF'\n%s\nEOF\nexit %d\n",
+		argsFile, stdout, stderr, code)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return argsFile
+}
 
-	check := &DepsCheck{}
+const bunVulnerable = `{"minimist":[{"id":1097678,"title":"Prototype Pollution","severity":"critical"},{"id":1096465,"title":"Prototype Pollution","severity":"moderate"}]}`
 
-	result, err := check.Run(context.Background(), suite.tempDir)
+const npmNoLock = `{"error": {"code": "ENOLOCK", "summary": "This command requires an existing lockfile.", "detail": ""}}`
+
+// TestDepsCheck_Run_Audit tests the result for each audit outcome.
+func (suite *DepsTestSuite) TestDepsCheck_Run_Audit() {
+	tests := []struct {
+		name, lockfile, tool, stdout, stderr string
+		code                                 int
+		status                               checker.Status
+		reason                               string
+	}{
+		{"bun clean", "bun.lock", "bun", `{}`, "", 0, checker.Pass, "No known vulnerabilities found (bun audit)"},
+		{"bun vulnerable", "bun.lock", "bun", bunVulnerable, "", 1, checker.Warn, "2 vulnerabilities found"},
+		{"bun binary lockfile", "bun.lockb", "bun", bunVulnerable, "", 1, checker.Warn, "2 vulnerabilities found"},
+		{"bun missing lockfile", "bun.lock", "bun", "", "error: missing lockfile, nothing to audit", 1, checker.Warn, "missing lockfile"},
+		{"bun fails with empty report", "bun.lock", "bun", `{}`, "error: offline", 1, checker.Warn, "error: offline"},
+		{"npm missing lockfile", "", "npm", npmNoLock, "npm error code ENOLOCK", 1, checker.Warn, "ENOLOCK: This command requires"},
+		{"npm not JSON", "", "npm", "oops", "", 0, checker.Warn, "Security audit failed (npm audit)"},
+	}
+	for _, tt := range tests {
+		suite.T().Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"test"}`), 0644))
+			if tt.lockfile != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, tt.lockfile), nil, 0644))
+			}
+			argsFile := fakeTool(t, tt.tool, tt.stdout, tt.stderr, tt.code)
+
+			result, err := (&DepsCheck{}).Run(context.Background(), dir)
+
+			require.NoError(t, err)
+			require.Equal(t, tt.status, result.Status, result.Reason)
+			require.Contains(t, result.Reason, tt.reason)
+			args, err := os.ReadFile(argsFile)
+			require.NoError(t, err)
+			require.Equal(t, "audit --json\n", string(args))
+		})
+	}
+}
+
+// TestDepsCheck_Run_ToolMissing tests that a missing package manager never passes.
+func (suite *DepsTestSuite) TestDepsCheck_Run_ToolMissing() {
+	suite.createTempFile("package.json", `{"name": "test"}`)
+	suite.createTempFile("bun.lock", "{}")
+	suite.T().Setenv("PATH", suite.T().TempDir())
+
+	result, err := (&DepsCheck{}).Run(context.Background(), suite.tempDir)
 
 	suite.NoError(err)
-	suite.True(result.Passed)
-	suite.Equal(checker.Pass, result.Status)
-	suite.Contains(result.Reason, "Bun does not have built-in security audit")
+	suite.Equal(checker.Warn, result.Status)
 }
 
 // TestDepsCheck_ID tests that DepsCheck returns correct ID.
@@ -85,7 +144,7 @@ func (suite *DepsTestSuite) TestDepsCheck_DetectPackageManager_NPM() {
 	suite.createTempFile("package.json", `{"name": "test", "version": "1.0.0"}`)
 
 	check := &DepsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("npm", pm)
 }
@@ -96,7 +155,7 @@ func (suite *DepsTestSuite) TestDepsCheck_DetectPackageManager_Yarn() {
 	suite.createTempFile("yarn.lock", "# yarn lockfile v1")
 
 	check := &DepsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("yarn", pm)
 }
@@ -107,7 +166,7 @@ func (suite *DepsTestSuite) TestDepsCheck_DetectPackageManager_PNPM() {
 	suite.createTempFile("pnpm-lock.yaml", "lockfileVersion: 5.4")
 
 	check := &DepsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("pnpm", pm)
 }
@@ -122,7 +181,7 @@ func (suite *DepsTestSuite) TestDepsCheck_DetectPackageManager_ConfigOverride() 
 			PackageManager: "pnpm",
 		},
 	}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("pnpm", pm) // Config override takes precedence
 }
@@ -159,11 +218,34 @@ func (suite *DepsTestSuite) TestParseAuditOutput_NPM7Format() {
 	suite.Equal(3, count)
 }
 
-// TestParseAuditOutput_EmptyOutput tests parsing empty output.
-func (suite *DepsTestSuite) TestParseAuditOutput_EmptyOutput() {
-	count, err := parseAuditOutput("", "npm")
+// TestParseAuditOutput_NotAReport tests that output without a report is an error.
+func (suite *DepsTestSuite) TestParseAuditOutput_NotAReport() {
+	for _, pm := range []string{"npm", "pnpm", "yarn", "bun"} {
+		for _, output := range []string{"", "error: something broke", npmNoLock, `{"type":"error","data":"offline"}`} {
+			_, err := parseAuditOutput(output, pm)
+			suite.Error(err, "%s: %q", pm, output)
+		}
+	}
+	_, err := parseAuditOutput(`{}`, "npm")
+	suite.Error(err)
+}
+
+// TestParseAuditOutput_Bun tests parsing bun's map of package to advisories.
+func (suite *DepsTestSuite) TestParseAuditOutput_Bun() {
+	count, err := parseAuditOutput(`{}`, "bun")
 	suite.NoError(err)
 	suite.Equal(0, count)
+
+	count, err = parseAuditOutput(bunVulnerable, "bun")
+	suite.NoError(err)
+	suite.Equal(2, count)
+}
+
+// TestParseAuditOutput_PNPM tests pnpm's metadata, which has no total.
+func (suite *DepsTestSuite) TestParseAuditOutput_PNPM() {
+	count, err := parseAuditOutput(`{"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":1,"high":0,"critical":1}}}`, "pnpm")
+	suite.NoError(err)
+	suite.Equal(2, count)
 }
 
 // TestParseAuditOutput_NoVulnerabilities tests parsing output with no vulnerabilities.
@@ -195,9 +277,9 @@ func (suite *DepsTestSuite) TestParseYarnAudit() {
 	suite.Equal(2, count)
 }
 
-// TestParseYarnAudit_EmptyOutput tests parsing empty yarn audit output.
-func (suite *DepsTestSuite) TestParseYarnAudit_EmptyOutput() {
-	count, err := parseYarnAudit("")
+// TestParseYarnAudit_Clean tests a completed yarn audit without advisories.
+func (suite *DepsTestSuite) TestParseYarnAudit_Clean() {
+	count, err := parseAuditOutput(`{"type":"auditSummary","data":{"vulnerabilities":{}}}`, "yarn")
 	suite.NoError(err)
 	suite.Equal(0, count)
 }

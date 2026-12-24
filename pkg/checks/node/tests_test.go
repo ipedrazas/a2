@@ -202,7 +202,7 @@ func (suite *TestsCheckTestSuite) TestTestsCheck_DetectPackageManager_NPM() {
 	suite.createTempFile("package.json", `{"name": "test", "version": "1.0.0"}`)
 
 	check := &TestsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("npm", pm)
 }
@@ -213,7 +213,7 @@ func (suite *TestsCheckTestSuite) TestTestsCheck_DetectPackageManager_Yarn() {
 	suite.createTempFile("yarn.lock", "# yarn lockfile v1")
 
 	check := &TestsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("yarn", pm)
 }
@@ -224,7 +224,7 @@ func (suite *TestsCheckTestSuite) TestTestsCheck_DetectPackageManager_PNPM() {
 	suite.createTempFile("pnpm-lock.yaml", "lockfileVersion: 5.4")
 
 	check := &TestsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("pnpm", pm)
 }
@@ -235,7 +235,7 @@ func (suite *TestsCheckTestSuite) TestTestsCheck_DetectPackageManager_Bun() {
 	suite.createTempFile("bun.lockb", "binary content")
 
 	check := &TestsCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("bun", pm)
 }
@@ -250,7 +250,7 @@ func (suite *TestsCheckTestSuite) TestTestsCheck_DetectPackageManager_ConfigOver
 			PackageManager: "pnpm",
 		},
 	}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("pnpm", pm) // Config override takes precedence
 }
@@ -289,6 +289,23 @@ func (suite *TestsCheckTestSuite) TestTestsCheck_DetectTestRunner_MochaDevDeps()
 	runner := check.detectTestRunner(suite.tempDir, pkg)
 
 	suite.Equal("mocha", runner)
+}
+
+// TestTestsCheck_Run_BunUsesTestScript tests that a vitest project using bun runs
+// its own test script, not bun's test runner.
+func (suite *TestsCheckTestSuite) TestTestsCheck_Run_BunUsesTestScript() {
+	suite.createTempFile("package.json", `{"name": "test", "scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "^3.0.0"}}`)
+	suite.createTempFile("vitest.config.ts", "export default {};")
+	suite.createTempFile("bun.lock", "{}")
+	argsFile := fakeTool(suite.T(), "bun", "ok", "", 0)
+
+	result, err := (&TestsCheck{}).Run(context.Background(), suite.tempDir)
+
+	suite.NoError(err)
+	suite.Equal(checker.Pass, result.Status, result.Reason)
+	args, err := os.ReadFile(argsFile)
+	suite.NoError(err)
+	suite.Equal("run test\n", string(args))
 }
 
 // TestTestsCheckTestSuite runs all the tests in the suite.

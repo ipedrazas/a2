@@ -71,7 +71,7 @@ func (suite *BuildTestSuite) TestBuildCheck_DetectPackageManager_NPM() {
 	suite.createTempFile("package.json", `{"name": "test", "version": "1.0.0"}`)
 
 	check := &BuildCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("npm", pm)
 }
@@ -82,7 +82,7 @@ func (suite *BuildTestSuite) TestBuildCheck_DetectPackageManager_Yarn() {
 	suite.createTempFile("yarn.lock", "# yarn lockfile v1")
 
 	check := &BuildCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("yarn", pm)
 }
@@ -93,7 +93,7 @@ func (suite *BuildTestSuite) TestBuildCheck_DetectPackageManager_PNPM() {
 	suite.createTempFile("pnpm-lock.yaml", "lockfileVersion: 5.4")
 
 	check := &BuildCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("pnpm", pm)
 }
@@ -104,7 +104,7 @@ func (suite *BuildTestSuite) TestBuildCheck_DetectPackageManager_Bun() {
 	suite.createTempFile("bun.lockb", "binary content")
 
 	check := &BuildCheck{}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("bun", pm)
 }
@@ -119,7 +119,7 @@ func (suite *BuildTestSuite) TestBuildCheck_DetectPackageManager_ConfigOverride(
 			PackageManager: "pnpm",
 		},
 	}
-	pm := check.detectPackageManager(suite.tempDir)
+	pm := packageManager(check.Config, suite.tempDir)
 
 	suite.Equal("pnpm", pm) // Config override takes precedence
 }

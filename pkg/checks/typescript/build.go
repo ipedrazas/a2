@@ -30,7 +30,7 @@ func (c *BuildCheck) Run(ctx context.Context, path string) (checker.Result, erro
 	}
 
 	// Try to find package manager and run build script
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 	pkg, _ := ParsePackageJSON(path)
 
 	// Check if there's a build script in package.json
@@ -42,25 +42,6 @@ func (c *BuildCheck) Run(ctx context.Context, path string) (checker.Result, erro
 
 	// Fall back to tsc --noEmit for type checking only
 	return c.runTscNoEmit(ctx, path, rb)
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *BuildCheck) detectPackageManager(path string) string {
-	if c.Config != nil && c.Config.PackageManager != "" && c.Config.PackageManager != "auto" {
-		return c.Config.PackageManager
-	}
-
-	// Detect from lock files
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-	return "npm"
 }
 
 // runBuildScript runs the package.json build script.

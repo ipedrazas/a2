@@ -1,11 +1,12 @@
 package typescriptcheck
 
 import (
-	"bytes"
 	"context"
-	"os/exec"
+	"fmt"
+	"regexp"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ipedrazas/a2/pkg/checker"
 	"github.com/ipedrazas/a2/pkg/checkutil"
 	"github.com/ipedrazas/a2/pkg/config"
@@ -30,7 +31,7 @@ func (c *DepsCheck) Run(ctx context.Context, path string) (checker.Result, error
 	}
 
 	// Detect package manager
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 
 	// Check for vulnerability scanning tools
 	var tools []string
@@ -51,42 +52,24 @@ func (c *DepsCheck) Run(ctx context.Context, path string) (checker.Result, error
 		tools = append(tools, "Renovate")
 	}
 
-	// Run audit command
-	auditResult, auditOutput := c.runAudit(ctx, path, pm)
-	if auditResult != "" {
-		if len(tools) > 0 {
-			return rb.Pass(auditResult + "; configured: " + strings.Join(tools, ", ")), nil
-		}
-		return rb.Pass(auditResult), nil
-	}
-
-	// If audit failed or not available, check for tools
+	configured := ""
 	if len(tools) > 0 {
-		return rb.Pass("Vulnerability scanning configured: " + strings.Join(tools, ", ")), nil
+		configured = "; configured: " + strings.Join(tools, ", ")
 	}
 
-	if auditOutput != "" {
-		return rb.WarnWithOutput("No vulnerability scanning configured (consider npm audit or Snyk)", auditOutput), nil
+	res := runAudit(ctx, rb, path, pm)
+	output := res.CombinedOutput()
+	switch classifyAudit(res) {
+	case auditClean:
+		return rb.Pass("No known vulnerabilities found" + configured), nil
+	case auditMinor:
+		return rb.Pass("Low/moderate vulnerabilities found (run audit for details)" + configured), nil
+	case auditSevere:
+		return rb.WarnWithOutput(fmt.Sprintf("High/critical vulnerabilities found. Run: %s audit for details%s", pm, configured), output), nil
+	default:
+		// A configured scanner does not make up for an audit that did not run.
+		return rb.WarnWithOutput(fmt.Sprintf("Security audit failed (%s audit): %s%s", pm, checkutil.NodeCommandError(res), configured), output), nil
 	}
-	return rb.Warn("No vulnerability scanning configured (consider npm audit or Snyk)"), nil
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *DepsCheck) detectPackageManager(path string) string {
-	if c.Config != nil && c.Config.PackageManager != "" && c.Config.PackageManager != "auto" {
-		return c.Config.PackageManager
-	}
-
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-	return "npm"
 }
 
 // hasSnyk checks if Snyk is configured.
@@ -112,43 +95,49 @@ func (c *DepsCheck) hasSnyk(path string) bool {
 }
 
 // runAudit runs the package manager's audit command.
-func (c *DepsCheck) runAudit(ctx context.Context, path, pm string) (string, string) {
-	var cmd *exec.Cmd
+func runAudit(ctx context.Context, rb *checkutil.ResultBuilder, path, pm string) *checkutil.CommandResult {
 	switch pm {
 	case "yarn":
-		// yarn audit exits with non-zero if vulnerabilities found
-		cmd = checkutil.Command(ctx, "yarn", "audit", "--summary")
+		return rb.RunCommand(ctx, path, "yarn", "audit", "--summary")
 	case "pnpm":
-		cmd = checkutil.Command(ctx, "pnpm", "audit")
+		return rb.RunCommand(ctx, path, "pnpm", "audit")
 	case "bun":
-		// bun doesn't have audit yet, skip
-		return "", ""
+		return rb.RunCommand(ctx, path, "bun", "audit", "--audit-level=high")
 	default:
-		cmd = checkutil.Command(ctx, "npm", "audit", "--audit-level=high")
+		return rb.RunCommand(ctx, path, "npm", "audit", "--audit-level=high")
 	}
-	cmd.Dir = path
+}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+type auditOutcome int
 
-	err := cmd.Run()
-	combinedOutput := stdout.String() + stderr.String()
+const (
+	auditFailed auditOutcome = iota // the audit did not run to completion
+	auditClean
+	auditMinor  // only low or moderate vulnerabilities
+	auditSevere // high or critical vulnerabilities
+)
 
-	// Parse output for vulnerability info
-	if err == nil {
-		return "No known vulnerabilities found", combinedOutput
+// auditSummaryRegexp matches the count every package manager prints once an
+// audit has found something, e.g. "3 vulnerabilities (1 high, 2 critical)" or
+// "1 high severity vulnerability".
+var auditSummaryRegexp = regexp.MustCompile(`(?im)^\s*[1-9]\d* (?:\w+ severity )?vulnerabilit`)
+
+// classifyAudit interprets an audit run. The exit code is non-zero both when
+// vulnerabilities are found and when the audit cannot run (e.g. no lockfile),
+// so findings are only assumed when the output has a summary of them.
+func classifyAudit(res *checkutil.CommandResult) auditOutcome {
+	if res.Success() {
+		return auditClean
 	}
 
-	// Check if there are actual vulnerabilities or just an error
-	outputLower := strings.ToLower(combinedOutput)
-	if strings.Contains(outputLower, "vulnerabilit") {
-		if strings.Contains(outputLower, "critical") || strings.Contains(outputLower, "high") {
-			return "", combinedOutput
-		}
-		return "Low/moderate vulnerabilities found (run audit for details)", combinedOutput
+	output := ansi.Strip(res.CombinedOutput())
+	if !auditSummaryRegexp.MatchString(output) {
+		return auditFailed
 	}
 
-	// Audit command failed (possibly no lock file)
-	return "", combinedOutput
+	lower := strings.ToLower(output)
+	if strings.Contains(lower, "critical") || strings.Contains(lower, "high") {
+		return auditSevere
+	}
+	return auditMinor
 }

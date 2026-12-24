@@ -37,6 +37,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a single wedged tool can no longer hang the whole run. Pass `--timeout=0`
   to restore the old unbounded behavior.
 
+### Fixed
+- **Bun support in the Node and TypeScript checks.** Projects with bun's text
+  lockfile (`bun.lock`) are now detected as bun instead of npm. `node:deps` and
+  `typescript:deps` run `bun audit`, the `deps_freshness` checks read
+  `bun outdated`, and tests run the package's `test` script rather than bun's
+  own test runner.
+- **Dependency audits that fail to run no longer pass.** `node:deps` and
+  `typescript:deps` warn with the cause (e.g. a missing lockfile), even when
+  Snyk, Dependabot, or Renovate is configured, and `typescript:deps` now warns
+  on high/critical vulnerabilities in that case too. `node:deps` also counts
+  pnpm vulnerabilities, which it previously reported as none. The
+  `deps_freshness` checks no longer report "up to date" when the command failed.
+
 ### Added
 - **`n8n` profile and docs.** `a2 check --profile=n8n ./workflows` runs only
   the `n8n:*` suite (the profile disables every other domain), so a directory

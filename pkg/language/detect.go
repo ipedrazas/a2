@@ -35,6 +35,7 @@ var LanguageIndicators = map[checker.Language][]string{
 		"package-lock.json",
 		"yarn.lock",
 		"pnpm-lock.yaml",
+		"bun.lock",
 		"bun.lockb",
 	},
 	checker.LangJava: {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ipedrazas/a2/pkg/checker"
 	"github.com/ipedrazas/a2/pkg/checkutil"
+	"github.com/ipedrazas/a2/pkg/config"
 	"github.com/ipedrazas/a2/pkg/safepath"
 )
 
@@ -79,4 +80,14 @@ func ParsePackageJSON(path string) (*PackageJSON, error) {
 	}
 
 	return &pkg, nil
+}
+
+// packageManager returns the configured package manager, or the one detected
+// from the project's lockfile. cfg may be nil.
+func packageManager(cfg *config.NodeLanguageConfig, path string) string {
+	override := ""
+	if cfg != nil {
+		override = cfg.PackageManager
+	}
+	return checkutil.DetectNodePackageManager(path, override)
 }

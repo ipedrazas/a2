@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os/exec"
 
 	"github.com/ipedrazas/a2/pkg/checker"
 	"github.com/ipedrazas/a2/pkg/checkutil"
@@ -37,17 +37,12 @@ func (c *DepsCheck) Run(ctx context.Context, path string) (checker.Result, error
 		return rb.Fail("package.json not found"), nil
 	}
 
-	pm := c.detectPackageManager(path)
-
-	// Bun doesn't have built-in audit
-	if pm == "bun" {
-		return rb.Pass("Bun does not have built-in security audit"), nil
-	}
+	pm := packageManager(c.Config, path)
 
 	// Run security audit
-	vulnCount, output, err := c.runAudit(ctx, path, pm)
+	vulnCount, output, err := runAudit(ctx, rb, path, pm)
 	if err != nil {
-		return rb.WarnWithOutput(fmt.Sprintf("Security audit failed: %v", err), output), nil
+		return rb.WarnWithOutput(fmt.Sprintf("Security audit failed (%s audit): %v", pm, err), output), nil
 	}
 
 	if vulnCount > 0 {
@@ -57,67 +52,31 @@ func (c *DepsCheck) Run(ctx context.Context, path string) (checker.Result, error
 	return rb.Pass(fmt.Sprintf("No known vulnerabilities found (%s audit)", pm)), nil
 }
 
-// detectPackageManager determines which package manager to use.
-func (c *DepsCheck) detectPackageManager(path string) string {
-	// Check config override first
-	if c.Config != nil && c.Config.PackageManager != "auto" && c.Config.PackageManager != "" {
-		return c.Config.PackageManager
-	}
-
-	// Auto-detect from lock files
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-
-	return "npm"
-}
-
 // runAudit runs the security audit and returns the vulnerability count and output.
-func (c *DepsCheck) runAudit(ctx context.Context, path, pm string) (int, string, error) {
-	var cmd *exec.Cmd
-
+// It returns an error when the audit did not run to completion.
+func runAudit(ctx context.Context, rb *checkutil.ResultBuilder, path, pm string) (int, string, error) {
 	switch pm {
-	case "npm":
-		cmd = checkutil.Command(ctx, "npm", "audit", "--json")
-	case "yarn":
-		// Yarn 1.x uses different format than yarn 2+
-		cmd = checkutil.Command(ctx, "yarn", "audit", "--json")
-	case "pnpm":
-		cmd = checkutil.Command(ctx, "pnpm", "audit", "--json")
+	case "yarn", "pnpm", "bun":
 	default:
-		cmd = checkutil.Command(ctx, "npm", "audit", "--json")
+		pm = "npm"
 	}
 
-	cmd.Dir = path
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	// npm audit returns non-zero exit code when vulnerabilities are found
-	// so we ignore the error and parse the output
-	_ = cmd.Run()
-
-	combinedOutput := stdout.String() + stderr.String()
-	output := stdout.String()
-	if output == "" {
-		output = stderr.String()
+	res := rb.RunCommand(ctx, path, pm, "audit", "--json")
+	count, err := parseAuditOutput(res.Stdout, pm)
+	// Audits exit non-zero when they find vulnerabilities, but also when they
+	// cannot run, so a non-zero exit is only trusted if there are findings.
+	if err != nil || (count == 0 && !res.Success()) {
+		return 0, res.CombinedOutput(), errors.New(checkutil.NodeCommandError(res))
 	}
-
-	count, err := parseAuditOutput(output, pm)
-	return count, combinedOutput, err
+	return count, res.CombinedOutput(), nil
 }
 
-// AuditResult represents the npm audit JSON output.
+// AuditResult represents the npm and pnpm audit JSON output.
 type AuditResult struct {
-	Metadata struct {
+	Metadata *struct {
 		Vulnerabilities struct {
-			Total    int `json:"total"`
+			Total    int `json:"total"` // not reported by pnpm
+			Info     int `json:"info"`
 			Low      int `json:"low"`
 			Moderate int `json:"moderate"`
 			High     int `json:"high"`
@@ -126,34 +85,56 @@ type AuditResult struct {
 	} `json:"metadata"`
 	// npm 7+ format
 	Vulnerabilities map[string]interface{} `json:"vulnerabilities"`
+	// Set when the audit could not run, e.g. ENOLOCK
+	Error json.RawMessage `json:"error"`
 }
 
 // parseAuditOutput parses the audit output and returns the vulnerability count.
+// Output that is not a complete audit report is an error, never a zero count.
 func parseAuditOutput(output, pm string) (int, error) {
-	if output == "" {
-		return 0, nil
-	}
-
-	// Try to parse npm/pnpm JSON format
-	var auditResult AuditResult
-	if err := json.Unmarshal([]byte(output), &auditResult); err == nil {
-		// npm 6 format with metadata
-		if auditResult.Metadata.Vulnerabilities.Total > 0 {
-			return auditResult.Metadata.Vulnerabilities.Total, nil
-		}
-		// npm 7+ format with vulnerabilities map
-		if len(auditResult.Vulnerabilities) > 0 {
-			return len(auditResult.Vulnerabilities), nil
-		}
-		return 0, nil
-	}
-
-	// For yarn, try line-by-line JSON parsing (NDJSON format)
-	if pm == "yarn" {
+	switch pm {
+	case "yarn":
 		return parseYarnAudit(output)
+	case "bun":
+		return parseBunAudit(output)
 	}
 
-	return 0, nil
+	var report AuditResult
+	if err := json.Unmarshal([]byte(output), &report); err != nil {
+		return 0, fmt.Errorf("unexpected audit output: %w", err)
+	}
+	if report.Error != nil {
+		return 0, fmt.Errorf("audit error: %s", report.Error)
+	}
+	if report.Metadata == nil && report.Vulnerabilities == nil {
+		return 0, errors.New("audit output has no vulnerability report")
+	}
+
+	if report.Metadata != nil {
+		v := report.Metadata.Vulnerabilities
+		if v.Total > 0 {
+			return v.Total, nil
+		}
+		if sum := v.Info + v.Low + v.Moderate + v.High + v.Critical; sum > 0 {
+			return sum, nil
+		}
+	}
+	return len(report.Vulnerabilities), nil
+}
+
+// parseBunAudit parses bun audit JSON output, a map of package name to its
+// advisories. A clean audit prints {}.
+func parseBunAudit(output string) (int, error) {
+	var advisories map[string][]json.RawMessage
+	if err := json.Unmarshal([]byte(output), &advisories); err != nil {
+		return 0, fmt.Errorf("unexpected bun audit output: %w", err)
+	}
+
+	count := 0
+	for _, found := range advisories {
+		count += len(found)
+	}
+	return count, nil
 }
 
 // YarnAuditLine represents a line in yarn audit NDJSON output.
@@ -169,9 +150,11 @@ type YarnAuditLine struct {
 	} `json:"data"`
 }
 
-// parseYarnAudit parses yarn audit NDJSON output.
+// parseYarnAudit parses yarn audit NDJSON output. A completed audit always ends
+// with an auditSummary line, so output without one or any advisory is an error.
 func parseYarnAudit(output string) (int, error) {
 	advisories := make(map[int]bool)
+	completed := false
 	lines := bytes.Split([]byte(output), []byte("\n"))
 
 	for _, line := range lines {
@@ -184,6 +167,9 @@ func parseYarnAudit(output string) (int, error) {
 			continue
 		}
 
+		if auditLine.Type == "auditSummary" {
+			completed = true
+		}
 		if auditLine.Type == "auditAdvisory" {
 			if auditLine.Data.Advisory.ID > 0 {
 				advisories[auditLine.Data.Advisory.ID] = true
@@ -191,5 +177,8 @@ func parseYarnAudit(output string) (int, error) {
 		}
 	}
 
+	if !completed && len(advisories) == 0 {
+		return 0, errors.New("yarn audit did not complete")
+	}
 	return len(advisories), nil
 }

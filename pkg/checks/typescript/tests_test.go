@@ -88,8 +88,18 @@ func (s *TestsTestSuite) TestDetectTestRunner_NoRunner() {
 }
 
 func (s *TestsTestSuite) TestDetectPackageManager_Default() {
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("npm", pm)
+}
+
+func (s *TestsTestSuite) TestBunTestArgs() {
+	s.Equal([]string{"test"}, bunTestArgs(s.tempDir))
+
+	s.writeFile("package.json", `{"scripts": {"build": "tsc"}}`)
+	s.Equal([]string{"test"}, bunTestArgs(s.tempDir))
+
+	s.writeFile("package.json", `{"scripts": {"test": "node --test"}}`)
+	s.Equal([]string{"run", "test"}, bunTestArgs(s.tempDir))
 }
 
 func TestTestsTestSuite(t *testing.T) {
