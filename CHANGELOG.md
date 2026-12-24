@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Go 1.27.5 is now the minimum version** for building a2 or installing it with
+  `go install`. The Docker image and the GitHub Action build with Go 1.27.
 - **Maturity score now weights Critical checks more heavily** (2× ordinary
   checks), so the score reflects risk rather than a flat pass ratio. Projects
   with no Critical checks see no change. JSON/TOON `score` and the pretty

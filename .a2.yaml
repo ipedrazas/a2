@@ -46,8 +46,8 @@ external:
     speed: slow
 
   # Gosec runs inside golangci-lint (see .golangci.yml). The standalone gosec
-  # binary (v2.29.0) cannot read Go 1.26 export data, so it analyses nothing
-  # and fails on type-check errors; re-add it once a release supports Go 1.26.
+  # binary (v2.29.0) cannot read Go 1.26+ export data, so it analyses nothing
+  # and fails on type-check errors; re-add it once a release supports Go 1.27.
 
   - id: go:errcheck
     name: Error Check
