@@ -40,36 +40,17 @@ func (s *DepsFreshnessCheckTestSuite) TestNoPackageJSON() {
 	s.Contains(result.Reason, "package.json")
 }
 
-func (s *DepsFreshnessCheckTestSuite) TestCountOutdatedNodePackages_None() {
-	count, err := countOutdatedNodePackages("{}")
-	s.NoError(err)
-	s.Equal(0, count)
-}
-
-func (s *DepsFreshnessCheckTestSuite) TestCountOutdatedNodePackages_Some() {
-	output := `{"lodash":{"current":"4.17.20","wanted":"4.17.21","latest":"4.17.21"},"express":{"current":"4.17.0","wanted":"4.18.2","latest":"5.0.0"}}`
-	count, err := countOutdatedNodePackages(output)
-	s.NoError(err)
-	s.Equal(2, count)
-}
-
-func (s *DepsFreshnessCheckTestSuite) TestCountOutdatedNodePackages_Empty() {
-	count, err := countOutdatedNodePackages("")
-	s.NoError(err)
-	s.Equal(0, count)
-}
-
 func (s *DepsFreshnessCheckTestSuite) TestDetectPackageManager() {
 	err := os.WriteFile(filepath.Join(s.tempDir, "package.json"), []byte(`{"name":"test"}`), 0644)
 	s.Require().NoError(err)
 
 	check := &DepsFreshnessCheck{}
-	s.Equal("npm", check.detectPackageManager(s.tempDir))
+	s.Equal("npm", packageManager(check.Config, s.tempDir))
 
 	// With yarn.lock
 	err = os.WriteFile(filepath.Join(s.tempDir, "yarn.lock"), []byte(""), 0644)
 	s.Require().NoError(err)
-	s.Equal("yarn", check.detectPackageManager(s.tempDir))
+	s.Equal("yarn", packageManager(check.Config, s.tempDir))
 }
 
 func TestDepsFreshnessCheckTestSuite(t *testing.T) {

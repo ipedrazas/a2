@@ -45,7 +45,7 @@ language:
 **Auto-detection:**
 - `pnpm-lock.yaml` → pnpm
 - `yarn.lock` → yarn
-- `bun.lockb` → bun
+- `bun.lock` or `bun.lockb` → bun
 - `package-lock.json` → npm
 
 **Commands:**
@@ -77,6 +77,8 @@ language:
 - `.mocharc.*` → mocha
 - Checks devDependencies
 - Falls back to `npm test`
+
+With bun, the package's own `test` script runs (`bun run test`) unless `test_runner` is set.
 
 **Status:**
 - **Pass**: All tests pass or no test script defined
@@ -172,11 +174,11 @@ Scans for security vulnerabilities in Node.js dependencies.
 - npm: `npm audit --json`
 - yarn: `yarn audit --json`
 - pnpm: `pnpm audit --json`
-- bun: (skipped - no built-in audit)
+- bun: `bun audit --json`
 
 **Status:**
 - **Pass**: No vulnerabilities found
-- **Warn**: Vulnerabilities detected
+- **Warn**: Vulnerabilities detected, or the audit failed to run (e.g. no lockfile)
 
 ---
 
@@ -205,11 +207,11 @@ Checks for proper structured logging practices instead of console.log.
 
 ## node:deps_freshness
 
-Checks for outdated Node.js packages using `npm outdated --json` (or yarn/pnpm equivalent).
+Checks for outdated Node.js packages using `npm outdated --json` (or the yarn/pnpm equivalent, or `bun outdated`).
 
 **Status:**
 - **Pass**: All packages up to date, or fewer than 20 outdated
-- **Warn**: More than 20 outdated packages
+- **Warn**: More than 20 outdated packages, or the command failed
 
 ---
 

@@ -31,7 +31,7 @@ func (c *TestsCheck) Run(ctx context.Context, path string) (checker.Result, erro
 
 	// Detect test runner
 	runner := c.detectTestRunner(path)
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 
 	switch runner {
 	case "jest":
@@ -94,24 +94,6 @@ func (c *TestsCheck) detectTestRunner(path string) string {
 	}
 
 	return ""
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *TestsCheck) detectPackageManager(path string) string {
-	if c.Config != nil && c.Config.PackageManager != "" && c.Config.PackageManager != "auto" {
-		return c.Config.PackageManager
-	}
-
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-	return "npm"
 }
 
 // runJest runs Jest tests.
@@ -207,7 +189,7 @@ func (c *TestsCheck) runNpmTest(ctx context.Context, path, pm string, rb *checku
 	case "pnpm":
 		cmd = checkutil.Command(ctx, "pnpm", "test")
 	case "bun":
-		cmd = checkutil.Command(ctx, "bun", "test")
+		cmd = checkutil.Command(ctx, "bun", bunTestArgs(path)...)
 	default:
 		cmd = checkutil.Command(ctx, "npm", "test")
 	}
@@ -228,4 +210,14 @@ func (c *TestsCheck) runNpmTest(ctx context.Context, path, pm string, rb *checku
 	}
 
 	return rb.PassWithOutput("Tests passed", combinedOutput), nil
+}
+
+// bunTestArgs returns the bun arguments that run the project's tests. `bun test`
+// is bun's own test runner and ignores the package.json script, so it is only
+// used when there is no script.
+func bunTestArgs(path string) []string {
+	if pkg, err := ParsePackageJSON(path); err == nil && pkg.Scripts["test"] != "" {
+		return []string{"run", "test"}
+	}
+	return []string{"test"}
 }

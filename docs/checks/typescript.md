@@ -13,7 +13,7 @@ This document describes all TypeScript-specific checks available in A2.
 | `typescript:lint` | TypeScript Lint | No | 210 | Runs ESLint, Biome, or oxlint for linting |
 | `typescript:type` | TypeScript Type Check | Yes | 215 | Type checking with `tsc --noEmit` (critical check) |
 | `typescript:coverage` | TypeScript Coverage | No | 220 | Detects coverage tools (Jest, Vitest, c8, nyc) |
-| `typescript:deps` | TypeScript Vulnerabilities | No | 230 | Checks for vulnerabilities using npm/yarn/pnpm audit |
+| `typescript:deps` | TypeScript Vulnerabilities | No | 230 | Checks for vulnerabilities using npm/yarn/pnpm/bun audit |
 | `typescript:logging` | TypeScript Logging | No | 250 | Detects logging libraries (winston, pino, tslog), warns on console.log |
 | `typescript:deps_freshness` | TypeScript Dependency Freshness | No | 235 | Checks for outdated packages |
 | `typescript:deadcode` | TypeScript Dead Code | No | 245 | Detects unused exports and dependencies using knip |
@@ -74,7 +74,7 @@ language:
 - `vitest.config.*` → Vitest
 - `.mocharc.*` → Mocha
 - Checks devDependencies
-- Falls back to `npm test`
+- Falls back to the `test` script (`npm test`, or `bun run test` with bun)
 
 **Status:**
 - **Pass**: All tests pass or no tests found
@@ -172,14 +172,14 @@ language:
 Scans for security vulnerabilities in dependencies.
 
 **Commands (based on package manager):**
-- npm: `npm audit --json`
-- yarn: `yarn audit --json`
-- pnpm: `pnpm audit --json`
-- bun: (skipped - no built-in audit)
+- npm: `npm audit --audit-level=high`
+- yarn: `yarn audit --summary`
+- pnpm: `pnpm audit`
+- bun: `bun audit --audit-level=high`
 
 **Status:**
-- **Pass**: No vulnerabilities found
-- **Warn**: Vulnerabilities detected
+- **Pass**: No vulnerabilities found, or only low/moderate ones
+- **Warn**: High or critical vulnerabilities detected, or the audit failed to run (e.g. no lockfile), even if Snyk, Dependabot or Renovate is configured
 
 ---
 
@@ -213,11 +213,11 @@ Checks for structured logging practices instead of console.log.
 
 ## typescript:deps_freshness
 
-Checks for outdated packages using `npm outdated --json` (or yarn/pnpm equivalent).
+Checks for outdated packages using `npm outdated --json` (or the yarn/pnpm equivalent, or `bun outdated`).
 
 **Status:**
 - **Pass**: All packages up to date, or fewer than 20 outdated
-- **Warn**: More than 20 outdated packages
+- **Warn**: More than 20 outdated packages, or the command failed
 
 ---
 

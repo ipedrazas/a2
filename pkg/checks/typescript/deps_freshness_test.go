@@ -40,31 +40,12 @@ func (s *DepsFreshnessCheckTestSuite) TestNoPackageJSON() {
 	s.Contains(result.Reason, "package.json")
 }
 
-func (s *DepsFreshnessCheckTestSuite) TestCountOutdatedTsPackages_None() {
-	count, err := countOutdatedTsPackages("{}")
-	s.NoError(err)
-	s.Equal(0, count)
-}
-
-func (s *DepsFreshnessCheckTestSuite) TestCountOutdatedTsPackages_Some() {
-	output := `{"typescript":{"current":"5.0.0","wanted":"5.3.0","latest":"5.3.0"}}`
-	count, err := countOutdatedTsPackages(output)
-	s.NoError(err)
-	s.Equal(1, count)
-}
-
-func (s *DepsFreshnessCheckTestSuite) TestCountOutdatedTsPackages_Empty() {
-	count, err := countOutdatedTsPackages("")
-	s.NoError(err)
-	s.Equal(0, count)
-}
-
 func (s *DepsFreshnessCheckTestSuite) TestDetectPackageManager() {
 	err := os.WriteFile(filepath.Join(s.tempDir, "package.json"), []byte(`{"name":"test"}`), 0644)
 	s.Require().NoError(err)
 
 	check := &DepsFreshnessCheck{}
-	s.Equal("npm", check.detectPackageManager(s.tempDir))
+	s.Equal("npm", packageManager(check.Config, s.tempDir))
 }
 
 func TestDepsFreshnessCheckTestSuite(t *testing.T) {

@@ -66,25 +66,25 @@ func (s *BuildTestSuite) TestRun_ResultLanguage() {
 
 func (s *BuildTestSuite) TestDetectPackageManager_Npm() {
 	s.writeFile("package.json", `{}`)
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("npm", pm)
 }
 
 func (s *BuildTestSuite) TestDetectPackageManager_Yarn() {
 	s.writeFile("yarn.lock", "")
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("yarn", pm)
 }
 
 func (s *BuildTestSuite) TestDetectPackageManager_Pnpm() {
 	s.writeFile("pnpm-lock.yaml", "")
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("pnpm", pm)
 }
 
 func (s *BuildTestSuite) TestDetectPackageManager_Bun() {
 	s.writeFile("bun.lockb", "")
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("bun", pm)
 }
 

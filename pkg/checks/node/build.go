@@ -34,7 +34,7 @@ func (c *BuildCheck) Run(ctx context.Context, path string) (checker.Result, erro
 		return rb.Fail("package.json not found"), nil
 	}
 
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 
 	// Verify package manager is available
 	if !checkutil.ToolAvailable(pm) {
@@ -64,25 +64,4 @@ func (c *BuildCheck) Run(ctx context.Context, path string) (checker.Result, erro
 	}
 
 	return rb.PassWithOutput(fmt.Sprintf("Dependencies valid (%s)", pm), output), nil
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *BuildCheck) detectPackageManager(path string) string {
-	// Check config override first
-	if c.Config != nil && c.Config.PackageManager != "auto" && c.Config.PackageManager != "" {
-		return c.Config.PackageManager
-	}
-
-	// Auto-detect from lock files
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-
-	return "npm"
 }

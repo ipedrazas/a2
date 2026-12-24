@@ -34,7 +34,7 @@ func (c *LintCheck) Run(ctx context.Context, path string) (checker.Result, error
 
 	// Detect linter
 	linter := c.detectLinter(path)
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 
 	switch linter {
 	case "eslint":
@@ -87,24 +87,6 @@ func (c *LintCheck) detectLinter(path string) string {
 	}
 
 	return ""
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *LintCheck) detectPackageManager(path string) string {
-	if c.Config != nil && c.Config.PackageManager != "" && c.Config.PackageManager != "auto" {
-		return c.Config.PackageManager
-	}
-
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-	return "npm"
 }
 
 // runESLint runs ESLint.

@@ -31,7 +31,7 @@ func (c *FormatCheck) Run(ctx context.Context, path string) (checker.Result, err
 
 	// Detect formatter
 	formatter := c.detectFormatter(path)
-	pm := c.detectPackageManager(path)
+	pm := packageManager(c.Config, path)
 
 	switch formatter {
 	case "prettier":
@@ -90,24 +90,6 @@ func (c *FormatCheck) detectFormatter(path string) string {
 	}
 
 	return ""
-}
-
-// detectPackageManager determines which package manager to use.
-func (c *FormatCheck) detectPackageManager(path string) string {
-	if c.Config != nil && c.Config.PackageManager != "" && c.Config.PackageManager != "auto" {
-		return c.Config.PackageManager
-	}
-
-	if safepath.Exists(path, "pnpm-lock.yaml") {
-		return "pnpm"
-	}
-	if safepath.Exists(path, "yarn.lock") {
-		return "yarn"
-	}
-	if safepath.Exists(path, "bun.lockb") {
-		return "bun"
-	}
-	return "npm"
 }
 
 // runPrettier checks formatting with Prettier.

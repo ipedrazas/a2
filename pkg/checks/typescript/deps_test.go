@@ -2,11 +2,15 @@ package typescriptcheck
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ipedrazas/a2/pkg/checker"
+	"github.com/ipedrazas/a2/pkg/checkutil"
+	"github.com/ipedrazas/a2/pkg/config"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -66,19 +70,19 @@ func (s *DepsTestSuite) TestRun_ResultLanguage() {
 
 func (s *DepsTestSuite) TestDetectPackageManager_Npm() {
 	s.writeFile("package.json", `{}`)
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("npm", pm)
 }
 
 func (s *DepsTestSuite) TestDetectPackageManager_Yarn() {
 	s.writeFile("yarn.lock", "")
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("yarn", pm)
 }
 
 func (s *DepsTestSuite) TestDetectPackageManager_Pnpm() {
 	s.writeFile("pnpm-lock.yaml", "")
-	pm := s.check.detectPackageManager(s.tempDir)
+	pm := packageManager(s.check.Config, s.tempDir)
 	s.Equal("pnpm", pm)
 }
 
@@ -101,13 +105,22 @@ func (s *DepsTestSuite) TestHasSnyk_NoSnyk() {
 	s.False(s.check.hasSnyk(s.tempDir))
 }
 
+// fakeTool puts an executable called name first on PATH that prints output to
+// stderr and exits with code.
+func (s *DepsTestSuite) fakeTool(name, output string, code int) {
+	if runtime.GOOS == "windows" {
+		s.T().Skip("uses a shell script as a fake tool")
+	}
+	dir := s.T().TempDir()
+	script := fmt.Sprintf("#!/bin/sh\ncat >&2 <<'EOF'\n%s\nEOF\nexit %d\n", output, code)
+	s.Require().NoError(os.WriteFile(filepath.Join(dir, name), []byte(script), 0755))
+	s.T().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func (s *DepsTestSuite) TestRun_WithDependabot() {
 	s.writeFile("package.json", `{"name": "test"}`)
-	s.writeFile(".github/dependabot.yml", `
-version: 2
-updates:
-  - package-ecosystem: npm
-`)
+	s.writeFile(".github/dependabot.yml", "version: 2")
+	s.fakeTool("npm", "found 0 vulnerabilities", 0)
 	result, err := s.check.Run(context.Background(), s.tempDir)
 
 	s.NoError(err)
@@ -118,11 +131,58 @@ updates:
 func (s *DepsTestSuite) TestRun_WithRenovate() {
 	s.writeFile("package.json", `{"name": "test"}`)
 	s.writeFile("renovate.json", `{}`)
+	s.fakeTool("npm", "found 0 vulnerabilities", 0)
 	result, err := s.check.Run(context.Background(), s.tempDir)
 
 	s.NoError(err)
 	s.True(result.Passed)
 	s.Contains(result.Reason, "Renovate")
+}
+
+func (s *DepsTestSuite) TestRun_BunVulnerable() {
+	s.writeFile("package.json", `{"name": "test"}`)
+	s.writeFile("bun.lock", "{}")
+	s.fakeTool("bun", "minimist@1.2.0\n  critical: Prototype Pollution\n\n1 vulnerability (1 critical)", 1)
+	result, err := s.check.Run(context.Background(), s.tempDir)
+
+	s.NoError(err)
+	s.Equal(checker.Warn, result.Status)
+	s.Contains(result.Reason, "High/critical vulnerabilities found. Run: bun audit")
+}
+
+// A configured scanner must not hide an audit that did not run.
+func (s *DepsTestSuite) TestRun_BunMissingLockfile() {
+	s.writeFile("package.json", `{"name": "test"}`)
+	s.writeFile("renovate.json", `{}`)
+	s.check.Config = &config.TypeScriptLanguageConfig{PackageManager: "bun"}
+	s.fakeTool("bun", "error: missing lockfile, nothing to audit", 1)
+	result, err := s.check.Run(context.Background(), s.tempDir)
+
+	s.NoError(err)
+	s.Equal(checker.Warn, result.Status)
+	s.Contains(result.Reason, "Security audit failed (bun audit): error: missing lockfile")
+	s.Contains(result.Reason, "Renovate")
+}
+
+func (s *DepsTestSuite) TestClassifyAudit() {
+	tests := []struct {
+		name, output string
+		code         int
+		want         auditOutcome
+	}{
+		{"clean", "found 0 vulnerabilities", 0, auditClean},
+		{"npm single severity", "1 high severity vulnerability", 1, auditSevere},
+		{"npm mixed", "3 vulnerabilities (1 moderate, 2 critical)", 1, auditSevere},
+		{"pnpm moderate", "2 vulnerabilities found\nSeverity: 2 moderate", 1, auditMinor},
+		{"yarn", "1 vulnerabilities found - Packages audited: 5\nSeverity: 1 High", 8, auditSevere},
+		{"colored", "\x1b[31m1 vulnerability\x1b[0m (1 critical)", 1, auditSevere},
+		{"npm ENOLOCK", "npm error code ENOLOCK\nnpm error audit This command requires an existing lockfile.", 1, auditFailed},
+		{"mentions vulnerabilities", "error: could not fetch high severity vulnerabilities", 1, auditFailed},
+	}
+	for _, tt := range tests {
+		res := &checkutil.CommandResult{Stdout: tt.output, ExitCode: tt.code}
+		s.Equal(tt.want, classifyAudit(res), tt.name)
+	}
 }
 
 func TestDepsTestSuite(t *testing.T) {
